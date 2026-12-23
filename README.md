@@ -2,9 +2,22 @@
 
 Scoop manifests for the open command-line tools of sgnd, for Windows.
 
+```powershell
+scoop bucket add sgnd https://github.com/sgnd/scoop-bucket
+scoop install sgnd/kongkow
+```
+
+| Manifest | Tool |
+|---|---|
+| `kongkow` | Command-line tool that posts to Telegram, Mastodon, Bluesky and a folder ([sgnd/kongkow](https://github.com/sgnd/kongkow)) |
+
 ## How a manifest is made
 
 Each manifest installs the signed release archive of its tool, for 64-bit Intel and ARM. The release workflow of the tool writes the manifest on every tag that is its highest version: it reads the SHA-256 of each archive from the `checksums.txt` it has just signed for that release, checks the manifest, and pushes it here with a deploy key that can write to this repository only. Nobody edits a manifest by hand.
+
+The check of this repository runs on every pull request and every push to `main`: each manifest is valid JSON with the fields Scoop needs, runs no install script, names only release archives of its own tool at its own version with a SHA-256 for each, and installs with Scoop on Windows and runs.
+
+Updates come with `scoop update` (which fetches this bucket), then `scoop update kongkow`. A tool installed through Scoop is updated through Scoop.
 
 ## License
 

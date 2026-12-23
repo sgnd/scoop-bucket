@@ -1,0 +1,92 @@
+# Every manifest must be valid JSON with the fields Scoop needs, run no
+# install script, name only release archives of its own tool on github.com
+# at its own version, carry a SHA-256 for each, and really install with
+# Scoop and run.
+name: Check
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  manifests:
+    name: Manifests
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # the same commands as scripts/scoop-bucket-check.sh in each tool's
+      # repository, which runs them before its release pushes a manifest;
+      # change both together
+      - name: Check every manifest
+        shell: bash
+        run: |
+          command -v jq >/dev/null || { echo "::error::no jq on this runner"; exit 1; }
+          status=0
+          for f in bucket/*.json; do
+            [ -e "$f" ] || continue
+            name=$(basename "$f" .json)
+            printf '%s\n' "$name" | grep -Eqx '[a-z0-9][a-z0-9-]*' || { echo "::error file=$f::$name is not a tool name"; status=1; continue; }
+            errs=$(jq -r --arg name "$name" '
+              def str: type == "string" and length > 0;
+              def urls: [.url?, (.architecture? | .[]? | .url?)] | flatten | map(select(. != null));
+              def hashes: [.hash?, (.architecture? | .[]? | .hash?)] | flatten | map(select(. != null));
+              if type != "object" then "not a JSON object" else
+                (["version", "description", "homepage", "license", "bin"][] as $k | select(.[$k] | str | not) | "no \($k)"),
+                (select(.version | str and test("^[0-9]+\\.[0-9]+\\.[0-9]+$") | not) | "the version is not X.Y.Z"),
+                (select(.architecture | type == "object" and length > 0 | not) | "no architecture"),
+                (.architecture | objects | keys[] | select(IN("64bit", "arm64") | not) | "architecture \(.) is not 64bit or arm64"),
+                ([.. | objects | keys[]] | unique[] | select(IN("installer", "uninstaller", "pre_install", "post_install", "pre_uninstall", "post_uninstall", "checkver", "autoupdate")) | "has \(.)"),
+                (urls as $u | hashes as $h | select(($u | length) == 0 or ($u | length) != ($h | length)) | "\($u | length) urls but \($h | length) hashes"),
+                ((.version | tostring | gsub("\\."; "\\.")) as $v | urls[] | select(type != "string" or (test("^https://github\\.com/sgnd/\($name)/releases/download/v\($v)/[A-Za-z0-9_.-]+$") | not)) | "\(.) is not a release archive of sgnd/\($name) at the manifest version"),
+                (hashes[] | select(type != "string" or (test("^[0-9a-f]{64}$") | not)) | "the hash \(.) is not 64 lower-case hex")
+              end' "$f") || { echo "::error file=$f::not valid JSON"; status=1; continue; }
+            # jq on Windows ends its lines with CR LF
+            errs=$(printf '%s' "$errs" | tr -d '\r')
+            if [ -n "$errs" ]; then
+              printf '%s\n' "$errs" | while IFS= read -r e; do echo "::error file=$f::$e"; done
+              status=1
+            fi
+          done
+          exit $status
+      # Scoop from its installer at a pinned commit, checked by its SHA-256;
+      # the installer then fetches Scoop itself from its default branch.
+      # Each manifest is installed as a person does, `scoop install
+      # sgnd/<name>`, which downloads the 64-bit archive and refuses it when
+      # its SHA-256 differs from the manifest. Then the tool must run and
+      # name the manifest's version, and uninstall
+      - name: Install every manifest with Scoop
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $installer = "$env:RUNNER_TEMP\install.ps1"
+          Invoke-WebRequest -UseBasicParsing -Uri 'https://raw.githubusercontent.com/ScoopInstaller/Install/e983215f03f87e63e341337fe106fb5fc9c35bd1/install.ps1' -OutFile $installer
+          $sum = (Get-FileHash -Algorithm SHA256 $installer).Hash.ToLower()
+          if ($sum -ne '4d2e09ddc6deba5268dc8125f5234c16327cc3f39b104172e91fe3838ac9c639') { throw "the Scoop installer has SHA-256 $sum, not the pinned one" }
+          $scoopDir = "$env:RUNNER_TEMP\scoop"
+          & $installer -RunAsAdmin -ScoopDir $scoopDir
+          $env:PATH = "$scoopDir\shims;$env:PATH"
+          # this checkout is the bucket sgnd, as `scoop bucket add sgnd` would place it
+          New-Item -ItemType Directory -Force "$scoopDir\buckets\sgnd" | Out-Null
+          Copy-Item -Recurse bucket "$scoopDir\buckets\sgnd\bucket"
+          $manifests = @(Get-ChildItem bucket\*.json)
+          foreach ($m in $manifests) {
+            $name = $m.BaseName
+            $version = (Get-Content -Raw $m.FullName | ConvertFrom-Json).version
+            scoop install "sgnd/$name"
+            $exe = Get-Command "$name.exe" -ErrorAction SilentlyContinue
+            if (-not $exe -or $exe.Source -notlike "$scoopDir\*") { throw "scoop install sgnd/$name did not put $name on the PATH" }
+            $out = (& $name version) -join "`n"
+            if ($LASTEXITCODE -ne 0) { throw "$name version exited $LASTEXITCODE" }
+            Write-Output $out
+            if ($out -notmatch [regex]::Escape("v$version")) { throw "$name version does not name v$version" }
+            scoop uninstall $name
+            if (Get-Command "$name.exe" -ErrorAction SilentlyContinue) { throw "scoop uninstall $name left $name on the PATH" }
+          }
+          Write-Output "$($manifests.Count) manifests installed and ran"
