@@ -21,6 +21,19 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # the README table names every manifest in bucket/ and no other; a
+      # release pushes its manifest with a deploy key, so a missing row turns
+      # this check red on that push, and every pull request stays red until
+      # the row is added
+      - name: Check the README table
+        shell: bash
+        run: |
+          have=$(for f in bucket/*.json; do [ -e "$f" ] || continue; b=${f##*/}; printf '%s\n' "${b%.json}"; done | LC_ALL=C sort)
+          listed=$(awk -F'`' '/^\| `[a-z0-9][a-z0-9-]*` \|/ { print $2 }' README.md | LC_ALL=C sort)
+          if [ "$have" != "$listed" ]; then
+            echo "::error file=README.md::the table names: $(echo $listed); bucket/ holds: $(echo $have)"
+            exit 1
+          fi
       # the same commands as scripts/scoop-bucket-check.sh in each tool's
       # repository, which runs them before its release pushes a manifest;
       # change both together
