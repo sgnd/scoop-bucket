@@ -24,6 +24,17 @@ jobs:
       # the same commands as scripts/scoop-bucket-check.sh in each tool's
       # repository, which runs them before its release pushes a manifest;
       # change both together
+      # the README table names every manifest in bucket/ and no other, so a
+      # new tool's manifest cannot land without its row
+      - name: Check the README table
+        shell: bash
+        run: |
+          have=$(for f in bucket/*.json; do [ -e "$f" ] || continue; b=${f##*/}; printf '%s\n' "${b%.json}"; done | LC_ALL=C sort)
+          listed=$(awk -F'`' '/^\| `[a-z0-9][a-z0-9-]*` \|/ { print $2 }' README.md | LC_ALL=C sort)
+          if [ "$have" != "$listed" ]; then
+            echo "::error file=README.md::the table names: $(echo $listed); bucket/ holds: $(echo $have)"
+            exit 1
+          fi
       - name: Check every manifest
         shell: bash
         run: |
