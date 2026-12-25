@@ -15,7 +15,7 @@ scoop install sgnd/kongkow
 
 ## How a manifest is made
 
-Each manifest installs the signed release archive of its tool, for 64-bit Intel and ARM. The release workflow of the tool writes the manifest on every tag that is its highest version: it reads the SHA-256 of each archive from the `checksums.txt` it has just signed for that release, checks the manifest, and pushes it here with a deploy key that can write to this repository only. Nobody edits a manifest by hand.
+Each manifest installs the release archive of its tool, for 64-bit Intel and ARM. The release workflow of the tool writes the manifest on every tag that is its highest version: it reads the SHA-256 of each archive from the `checksums.txt` of that release (the `##` line of a manifest says whether that file was signed), checks the manifest, and pushes it here with a deploy key that can write to this repository only. Nobody edits a manifest by hand.
 
 The check of this repository runs on every pull request and every push to `main`: each manifest is valid JSON with only the keys the check allows, so it runs no install script and pulls in no other manifest, names only release archives of its own tool at its own version with a SHA-256 for each, and installs with Scoop on Windows and runs. It also checks that the table above names every manifest in `bucket/` and no other.
 
